@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/miwidot/darkbot/internal/audio"
@@ -278,7 +280,10 @@ func keepFile(file *string, hasOther bool, r *ImportRow, lang string) error {
 	if *file == "" {
 		return nil
 	}
-	if filepath.IsAbs(*file) {
+	// A network or device path is treated as missing without touching it:
+	// codes get shared, and on Windows merely opening \\host\share\x.mp3
+	// signs in to that host over SMB (sending the user's NTLM hash).
+	if filepath.IsAbs(*file) && localPath(*file) {
 		if _, err := audio.Check(*file); err == nil {
 			return nil
 		}
@@ -289,4 +294,21 @@ func keepFile(file *string, hasOther bool, r *ImportRow, lang string) error {
 	r.Notes = append(r.Notes, i18n.T(lang, "note.sbSoundMissing", "file", *file))
 	*file = ""
 	return nil
+}
+
+// localPath reports whether an imported path is on a local drive: not a
+// UNC share (\\host\share, //host/share), not a Windows device or
+// extended path (\\?\, \\.\), and on Windows only a plain drive letter
+// ("C:") as its volume. Checked on the text alone, on every system, since
+// the code may come from Windows.
+func localPath(p string) bool {
+	slashed := strings.ReplaceAll(p, "/", `\`)
+	if strings.HasPrefix(slashed, `\\`) {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		v := filepath.VolumeName(p)
+		return len(v) == len("C:") && v[1] == ':'
+	}
+	return true
 }

@@ -1,3 +1,10 @@
+2026-12-29 20:16 +08 — Streamer.bot import never opens network paths
+- A sound path from an import code that is a UNC share (\\host\share,
+  //host/share) or a Windows device/extended path (\\?\, \\.\) is treated
+  as missing without opening it. On Windows opening it would sign in to
+  that host over SMB and send the NTLM hash; import codes get shared.
+- Files: streamerbot_app.go (+test).
+
 2026-12-29 20:14 +08 — Streamer.bot import: rewards, alerts and OBS actions, switched on
 - The import now also takes channel point reward actions (trigger 112,
   matched to the channel's rewards by their Twitch ID) and alert actions

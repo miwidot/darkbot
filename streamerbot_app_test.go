@@ -190,3 +190,33 @@ func TestPlanImportRewardsAndEvents(t *testing.T) {
 		t.Error("enable=false must import switched off")
 	}
 }
+
+// Shared codes must not make darkbot open network or device paths (on
+// Windows that signs in to the host over SMB).
+func TestImportRefusesNetworkPaths(t *testing.T) {
+	for _, p := range []string{`\\host\share\x.mp3`, `//host/share/x.mp3`, `\\?\UNC\host\share\x.mp3`, `\\.\pipe\x`, `\\?\C:\x.mp3`} {
+		if localPath(p) {
+			t.Errorf("%q counted as local", p)
+		}
+		file := p
+		var r ImportRow
+		if err := keepFile(&file, true, &r, "en"); err != nil || file != "" || len(r.Notes) != 1 {
+			t.Errorf("%q: kept (%v, %q, %v)", p, err, file, r.Notes)
+		}
+		file = p
+		if err := keepFile(&file, false, &r, "en"); err == nil {
+			t.Errorf("%q: an item with only this sound must be skipped", p)
+		}
+	}
+	horn, err := filepath.Abs(testSound.File)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !localPath(horn) {
+		t.Fatalf("local file refused: %s", horn)
+	}
+	file := horn
+	if err := keepFile(&file, false, &ImportRow{}, "en"); err != nil || file != horn {
+		t.Fatalf("local file dropped: %v %q", err, file)
+	}
+}
