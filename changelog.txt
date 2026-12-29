@@ -1,3 +1,7 @@
+2026-12-29 18:49 +08 — Release v0.7.11
+- Spotify login finishes by itself: darkbot waits for the browser on
+  127.0.0.1 during the login; pasting the address stays as the fallback.
+
 2026-12-29 18:47 +08 — Spotify login finishes by itself
 - While a Spotify login waits, darkbot listens on 127.0.0.1 for the browser
   coming back and finishes the login without copying the address. User
