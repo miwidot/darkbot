@@ -138,6 +138,7 @@
       <div class="board-head">
         <h1 id="boardTitle" data-i18n="board.title"></h1>
         <span class="count" id="soundCount"></span>
+        <button class="btn quiet sb-open" id="sbOpenSounds" data-i18n="sbimport.open"></button>
         <button class="btn primary" id="addSound"><svg><use href="#i-plus"/></svg><span data-i18n="board.add"></span></button>
       </div>
 
@@ -202,7 +203,7 @@
       <p class="lede events-lede" data-i18n="cmds.lede"></p>
       <p class="notice hidden" id="chatMissing" data-i18n="cmds.missing"></p>
       <p class="notice hidden" id="sharedChatNotice" data-i18n="cmds.sharedChat"></p>
-      <p class="chat-import"><button class="btn quiet" id="sbOpen" data-i18n="sbimport.open"></button></p>
+      <p class="chat-import"><button class="btn quiet sb-open" id="sbOpen" data-i18n="sbimport.open"></button></p>
 
       <div class="chat-block">
         <div class="chat-head">
@@ -837,6 +838,8 @@
   </div>
   <p class="error hidden" id="sbError" role="alert"></p>
   <div id="sbResult" class="hidden" aria-live="polite">
+    <label class="check"><input type="checkbox" id="sbEnable" checked> <span data-i18n="sbimport.enable"></span></label>
+    <p class="hint" data-i18n="sbimport.enableHint"></p>
     <p class="hint" id="sbNone"></p>
     <h3 class="sb-head" id="sbOkHead"></h3>
     <ul class="sb-list" id="sbOk"></ul>

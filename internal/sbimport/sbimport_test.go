@@ -12,6 +12,7 @@ import (
 
 	"github.com/miwidot/darkbot/internal/config"
 	"github.com/miwidot/darkbot/internal/i18n"
+	"github.com/miwidot/darkbot/internal/twitch"
 )
 
 // encode builds an import code the way Streamer.bot does.
@@ -97,6 +98,12 @@ func TestDecode(t *testing.T) {
 }
 
 func convert(t *testing.T, e obj) (cmds, timers []Item) {
+	t.Helper()
+	p := plan(t, e)
+	return p.Commands, p.Timers
+}
+
+func plan(t *testing.T, e obj) Plan {
 	t.Helper()
 	exp, err := Decode(encode(t, e))
 	if err != nil {
@@ -281,5 +288,167 @@ func TestSounds(t *testing.T) {
 	}
 	if errKey(timers[0].Skip) != "err.sbTimerSound" {
 		t.Errorf("timer with sound: %v", timers[0].Skip)
+	}
+}
+
+func rewardAction(name, rewardID string, random bool, subs ...obj) obj {
+	return obj{"id": "a-" + name, "name": name, "randomAction": random,
+		"triggers":   []obj{{"type": triggerReward, "enabled": true, "rewardId": rewardID}},
+		"subActions": subs}
+}
+
+func eventAction(name string, trigger int, subs ...obj) obj {
+	return obj{"id": "a-" + name, "name": name,
+		"triggers":   []obj{{"type": trigger, "enabled": true}},
+		"subActions": subs}
+}
+
+func media(scene, source string, state int) obj {
+	return obj{"type": subOBSMedia, "enabled": true, "sceneName": scene, "sourceName": source, "state": state, "connectionId": "00000000-0000-0000-0000-000000000000"}
+}
+
+func visibility(scene, source string, state int) obj {
+	return obj{"type": subOBSVisibility, "enabled": true, "sceneName": scene, "sourceName": source, "state": state}
+}
+
+// Streamer.bot's state numbers (docs order) map to darkbot's actions.
+func TestOBSStates(t *testing.T) {
+	for state, want := range mediaStates {
+		a, err := obsAction(subAction{Type: subOBSMedia, SceneName: "S", SourceName: "Clip", State: state})
+		if err != nil || a.Action != want || a.Kind != config.OBSMedia || a.Scene != "" {
+			t.Errorf("media state %d: %+v %v, want %s", state, a, err, want)
+		}
+	}
+	for state, want := range visibilityStates {
+		a, err := obsAction(subAction{Type: subOBSVisibility, SceneName: "S", SourceName: "Frame", State: state})
+		if err != nil || a.Action != want || a.Kind != config.OBSVisibility || a.Scene != "S" {
+			t.Errorf("visibility state %d: %+v %v, want %s", state, a, err, want)
+		}
+	}
+	if config.MediaRestart != mediaStates[2] {
+		t.Error("Streamer.bot's Restart is state 2")
+	}
+	for _, c := range []struct {
+		s   subAction
+		key string
+	}{
+		{subAction{Type: subOBSMedia, SourceName: "Clip", State: len(mediaStates)}, "err.sbOBSState"},
+		{subAction{Type: subOBSVisibility, SceneName: "S", SourceName: "F", State: -1}, "err.sbOBSState"},
+		{subAction{Type: subOBSMedia, SourceName: "%clip%", State: 0}, "err.sbOBSVariable"},
+		{subAction{Type: subOBSMedia, SourceName: " ", State: 0}, "err.sbOBSNoSource"},
+		{subAction{Type: subOBSVisibility, SourceName: "F", State: 0}, "err.sbOBSNoSource"},
+	} {
+		if _, err := obsAction(c.s); errKey(err) != c.key {
+			t.Errorf("%+v: %v, want %s", c.s, err, c.key)
+		}
+	}
+}
+
+func TestRewards(t *testing.T) {
+	p := plan(t, export([]obj{
+		// A video set up in OBS (like the Cheeki Breeki example).
+		rewardAction("Cheeki_Breeki", "r-video", false, media("[Clips]", "[Cheeki_Breeki]", 2)),
+		// A sound reward that also has a command trigger.
+		{"id": "a-ruhig", "name": "ruhig", "triggers": []obj{
+			{"type": triggerCommand, "enabled": true, "commandId": "c-ruhig"},
+			{"type": triggerReward, "enabled": true, "rewardId": "r-sound"},
+		}, "subActions": []obj{sound(`F:\obs\audio\Bodo.m4a`)}},
+		rewardAction("Hydrate", "r-chat", false, send("Drink water, %user%!")),
+		rewardAction("Both", "r-both", false, sound("/a.mp3"), send("hi")),
+		rewardAction("Pick", "r-random", true, sound("/a.mp3"), media("", "Clip", 2)),
+		rewardAction("Off", "r-off", false, sound("/a.mp3")),
+		obj{"id": "a-twice", "name": "Twice", "triggers": []obj{{"type": triggerReward, "enabled": true, "rewardId": "r-video"}}, "subActions": []obj{sound("/b.mp3")}},
+	}, []obj{cmd("c-ruhig", "!ruhig", nil)}, nil))
+	// The disabled trigger is no reward.
+	p2 := plan(t, export([]obj{{"id": "x", "name": "x", "triggers": []obj{{"type": triggerReward, "enabled": false, "rewardId": "r"}}, "subActions": []obj{sound("/a.mp3")}}}, nil, nil))
+	if len(p2.Rewards) != 0 {
+		t.Fatalf("disabled trigger: %v", p2.Rewards)
+	}
+
+	byID := map[string]Item{}
+	for _, it := range p.Rewards {
+		byID[it.RewardID] = it
+	}
+	if len(p.Rewards) != 6 {
+		t.Fatalf("rewards %v", p.Rewards)
+	}
+	// Two actions on one reward: darkbot has one action per reward.
+	if it := byID["r-video"]; errKey(it.Skip) != "err.sbManyActions" {
+		t.Errorf("video reward with a second action: %v", it)
+	}
+	if it := byID["r-sound"]; it.Skip != nil || it.Sound.File != `F:\obs\audio\Bodo.m4a` || it.Sound.Volume != 0.3 || it.Name != "ruhig" {
+		t.Errorf("sound reward: %v %+v", it, it.Sound)
+	}
+	if it := byID["r-chat"]; errKey(it.Skip) != "err.sbRewardChat" {
+		t.Errorf("chat-only reward: %v", it)
+	}
+	if it := byID["r-both"]; it.Skip != nil || it.Sound.File != "/a.mp3" || len(it.Notes) != 1 || errKey(it.Notes[0]) != "note.sbRewardChat" {
+		t.Errorf("sound and chat: %v", it)
+	}
+	if it := byID["r-random"]; errKey(it.Skip) != "err.sbRandomAnswers" {
+		t.Errorf("random reward: %v", it)
+	}
+	// The command trigger of "ruhig" still makes a command.
+	if p.Commands[0].Skip != nil || p.Commands[0].Command.Sound != `F:\obs\audio\Bodo.m4a` {
+		t.Errorf("command of ruhig: %v", p.Commands[0])
+	}
+
+	solo := plan(t, export([]obj{rewardAction("Cheeki_Breeki", "r-video", false, media("[Clips]", "[Cheeki_Breeki]", 2), obj{"type": subComment, "enabled": true})}, nil, nil))
+	it := solo.Rewards[0]
+	want := config.OBSAction{Kind: config.OBSMedia, Source: "[Cheeki_Breeki]", Action: config.MediaRestart}
+	if it.Skip != nil || it.Sound.File != "" || len(it.Sound.OBS) != 1 || it.Sound.OBS[0] != want || it.Sound.Volume != 1 {
+		t.Fatalf("video reward: %v %+v", it, it.Sound)
+	}
+}
+
+func TestEvents(t *testing.T) {
+	p := plan(t, export([]obj{
+		eventAction("Follow", 101, send("Thanks for the follow, %userName%!"), sound("/follow.mp3"), visibility("Gameplay", "Follow Frame", 0)),
+		eventAction("Bomb", 106, media("", "Bomb Video", 2)),
+		eventAction("Raid A", 107, send("Raid!")),
+		eventAction("Raid B", 107, send("Raid again!")),
+		eventAction("Cheer", 102, send("%bits% bits from %user%")),
+		eventAction("Sub", 103, send("a"), send("b")),
+	}, nil, nil))
+	byKind := map[string]Item{}
+	for _, it := range p.Events {
+		byKind[it.EventKind] = it
+	}
+	if len(p.Events) != 5 {
+		t.Fatalf("events %v", p.Events)
+	}
+	f := byKind[twitch.EvFollow]
+	if f.Skip != nil || f.Event.Chat != "Thanks for the follow, {user}!" || f.Event.Sound != "/follow.mp3" || len(f.Event.OBS) != 1 || f.Event.OBS[0].Action != config.ShowSource {
+		t.Errorf("follow: %v %+v", f, f.Event)
+	}
+	if g := byKind[twitch.EvGift]; g.Skip != nil || g.Event.OBS[0].Source != "Bomb Video" {
+		t.Errorf("gift bomb: %v", g)
+	}
+	if r := byKind[twitch.EvRaid]; errKey(r.Skip) != "err.sbManyActions" {
+		t.Errorf("two raid actions: %v", r)
+	}
+	// Event variables other than the viewer have no darkbot counterpart yet.
+	if c := byKind[twitch.EvCheer]; errKey(c.Skip) != "err.sbVariable" {
+		t.Errorf("cheer: %v", c)
+	}
+	if s := byKind[twitch.EvSub]; errKey(s.Skip) != "err.sbManyMessages" {
+		t.Errorf("sub: %v", s)
+	}
+}
+
+// Commands may run OBS actions too; timers can't.
+func TestCommandAndTimerOBS(t *testing.T) {
+	cmds, timers := convert(t, export(
+		[]obj{
+			cmdAction("clip", false, media("[Clips]", "Clip", 2)),
+			timerAction("t", false, send("x"), visibility("S", "F", 2)),
+		},
+		[]obj{cmd("clip", "!clip", nil)},
+		[]obj{sbTimer("t", nil)}))
+	if c := cmds[0]; c.Skip != nil || len(c.Command.OBS) != 1 || c.Command.OBS[0].Source != "Clip" {
+		t.Fatalf("command with OBS: %v", c)
+	}
+	if errKey(timers[0].Skip) != "err.sbTimerSound" {
+		t.Fatalf("timer with OBS: %v", timers[0].Skip)
 	}
 }

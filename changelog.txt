@@ -1,3 +1,22 @@
+2026-12-29 20:14 +08 — Streamer.bot import: rewards, alerts and OBS actions, switched on
+- The import now also takes channel point reward actions (trigger 112,
+  matched to the channel's rewards by their Twitch ID) and alert actions
+  (follow, cheer, sub, resub, gift sub, gift bomb, raid: triggers
+  101–107), plus the OBS sub-actions "Set Media State" (49) and "Set
+  Source Visibility State" (30), mapped to darkbot's OBS actions. Commands
+  can carry OBS actions too; timers still only post chat.
+- "Switch on right away" (default on) in the import window: pasting the
+  code is all it takes. Unticked, everything is imported switched off.
+- A reward darkbot already plays a sound for, or an alert already set up,
+  is never replaced; a reward that is not on the channel, or no Twitch
+  login, skips the reward rows with the reason. A reward that only sends
+  chat is skipped (darkbot rewards play a sound or run OBS); chat next to
+  a sound is left out with a note.
+- Import button also on the rewards page.
+- Files: internal/sbimport/sbimport.go (+tests), streamerbot_app.go
+  (+tests), frontend/dist/{index.html,app.js,style.css}, i18n en/de,
+  README.md.
+
 2026-12-29 20:08 +08 — OBS actions for rewards, commands and alerts
 - New "In OBS" box in the reward, command and alert editors: play a media
   source the streamer set up in OBS (from the start, play, pause, stop,

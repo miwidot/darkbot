@@ -694,3 +694,6 @@ details.more summary { cursor: pointer; color: var(--ink-2); }
 .obs-row .obs-del { flex: 0 0 auto; padding-inline: 10px; }
 .obs-box .obs-add { margin: 0 0 10px; }
 .obs-box .obs-state { margin: 0 0 8px; }
+/* The import button sits in the rewards and chat headers. */
+.board-head .sb-open { margin-left: auto; }
+.board-head .sb-open + #addSound { margin-left: 0; }

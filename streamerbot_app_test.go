@@ -5,9 +5,14 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/miwidot/darkbot/internal/config"
+	"github.com/miwidot/darkbot/internal/i18n"
+	"github.com/miwidot/darkbot/internal/sbimport"
+	"github.com/miwidot/darkbot/internal/twitch"
 )
 
 // sbCode builds a Streamer.bot import code (see internal/sbimport).
@@ -72,7 +77,7 @@ func TestImportStreamerbot(t *testing.T) {
 		t.Fatal("the preview changed the settings")
 	}
 
-	res, err = a.ImportStreamerbot(code)
+	res, err = a.ImportStreamerbot(code, false)
 	if err != nil || res.Commands != 2 || res.Timers != 1 {
 		t.Fatalf("import: %v %+v", err, res)
 	}
@@ -90,7 +95,7 @@ func TestImportStreamerbot(t *testing.T) {
 	}
 
 	// The same code again: everything is there already, nothing changes.
-	if _, err := a.ImportStreamerbot(code); err == nil {
+	if _, err := a.ImportStreamerbot(code, false); err == nil {
 		t.Fatal("a second import must find nothing new")
 	}
 	if again := a.cfg.Get().Chat; len(again.Commands) != 3 || len(again.Timers) != 1 {
@@ -98,5 +103,90 @@ func TestImportStreamerbot(t *testing.T) {
 	}
 	if _, err := a.PreviewStreamerbot("hello"); err == nil {
 		t.Fatal("not a code")
+	}
+}
+
+// Rewards and alerts: matched to the channel's rewards, never replacing
+// what darkbot already has, and switched on when asked.
+func TestPlanImportRewardsAndEvents(t *testing.T) {
+	horn, err := filepath.Abs(testSound.File) // a real audio file (keepFile checks it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reward := func(name, id string, subs ...map[string]any) map[string]any {
+		return map[string]any{"id": "a" + name, "name": name, "triggers": []map[string]any{{"type": 112, "enabled": true, "rewardId": id}}, "subActions": subs}
+	}
+	event := func(name string, typ int, subs ...map[string]any) map[string]any {
+		return map[string]any{"id": "a" + name, "name": name, "triggers": []map[string]any{{"type": typ, "enabled": true}}, "subActions": subs}
+	}
+	snd := func(f string) map[string]any {
+		return map[string]any{"type": 1, "enabled": true, "soundFile": f, "volume": 0.5}
+	}
+	video := map[string]any{"type": 49, "enabled": true, "sceneName": "[Clips]", "sourceName": "[Cheeki_Breeki]", "state": 2}
+	code := sbCode(t, map[string]any{"actions": []map[string]any{
+		reward("Cheeki_Breeki", "r-video", video),
+		reward("Horn", "r-horn", snd(horn)),
+		reward("Gone", "r-gone", snd(horn)),
+		reward("Mine", "r-mine", snd(horn)),
+		reward("Lost", "r-lost", snd(`C:\nowhere\x.mp3`)),
+		event("Follow", 101, map[string]any{"type": 10, "enabled": true, "text": "Danke %user%!"}, snd(`C:\nowhere\x.mp3`)),
+		event("Raid", 107, map[string]any{"type": 10, "enabled": true, "text": "Raid!"}),
+	}})
+	exp, err := sbimport.Decode(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := sbimport.Convert(exp)
+	cfg := config.Config{
+		Sounds: []config.Sound{{ID: "s1", RewardID: "r-mine", RewardTitle: "Mine", File: horn}},
+		Events: map[string]config.EventAction{twitch.EvRaid: {Enabled: true, Chat: "my raid text"}},
+	}
+	env := importEnv{lang: "en", enable: true, rewards: map[string]string{
+		"r-video": "Cheeki Breeki", "r-horn": "Horn", "r-mine": "Mine", "r-lost": "Lost",
+	}}
+	res := planImport(&cfg, plan, env)
+	if res.Rewards != 2 || res.Events != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	row := func(name string) ImportRow {
+		for _, r := range res.Rows {
+			if r.Name == name {
+				return r
+			}
+		}
+		t.Fatalf("no row %q", name)
+		return ImportRow{}
+	}
+	if r := row("Cheeki_Breeki"); r.Skip != "" || r.Sound.RewardTitle != "Cheeki Breeki" || r.Sound.Managed || !r.Sound.Enabled || r.Sound.File != "" || len(r.Sound.OBS) != 1 {
+		t.Errorf("video reward: %+v %+v", r, r.Sound)
+	}
+	if r := row("Horn"); r.Skip != "" || r.Sound.File != horn || r.Sound.ID == "" {
+		t.Errorf("horn: %+v", r)
+	}
+	for name, want := range map[string]string{"Gone": "not on your channel", "Mine": "already plays a sound", "Lost": "not on this computer", "Raid": "already set up"} {
+		if r := row(name); !strings.Contains(r.Skip, want) {
+			t.Errorf("%s: skip %q, want %q", name, r.Skip, want)
+		}
+	}
+	// The follow keeps its chat message; the missing sound is left out.
+	f := cfg.Events[twitch.EvFollow]
+	if !f.Enabled || f.Chat != "Danke {user}!" || f.Sound != "" || len(row("Follow").Notes) != 1 {
+		t.Errorf("follow: %+v", f)
+	}
+	if cfg.Events[twitch.EvRaid].Chat != "my raid text" {
+		t.Error("the streamer's raid alert was replaced")
+	}
+	if len(cfg.Sounds) != 3 {
+		t.Errorf("sounds %+v", cfg.Sounds)
+	}
+
+	// Without a Twitch login no reward can be matched.
+	cfg2 := config.Config{}
+	res = planImport(&cfg2, plan, importEnv{lang: "en", rewardsErr: i18n.E("err.sbRewardsLogin")})
+	if res.Rewards != 0 || res.Events != 2 || !strings.Contains(row("Horn").Skip, "connect Twitch") {
+		t.Errorf("not logged in: %+v", res)
+	}
+	if cfg2.Events[twitch.EvFollow].Enabled {
+		t.Error("enable=false must import switched off")
 	}
 }

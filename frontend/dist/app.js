@@ -1557,31 +1557,55 @@ $('timerDelete').addEventListener('click', async () => {
 // ---------- Streamer.bot import ----------
 
 // The streamer pastes an import code, sees what darkbot takes over (and
-// why the rest not), then imports; imported items start turned off.
+// why the rest not), then imports, switched on right away unless the
+// streamer unticks it.
 const SB_IMPORT_COMMAND = 'command';
+const SB_IMPORT_TIMER = 'timer';
+const SB_IMPORT_REWARD = 'reward';
+const SB_IMPORT_EVENT = 'event';
 
 function sbReset() {
   $('sbResult').classList.add('hidden');
   $('sbError').classList.add('hidden');
   $('sbDo').classList.add('hidden');
 }
-$('sbOpen').addEventListener('click', () => {
+function sbOpen() {
   $('sbCode').value = '';
+  $('sbEnable').checked = true;
   sbReset();
   $('sbImport').showModal();
   $('sbCode').focus();
-});
+}
+$('sbOpen').addEventListener('click', sbOpen);
+$('sbOpenSounds').addEventListener('click', sbOpen);
 $('sbCode').addEventListener('input', sbReset);
 $('sbClose').addEventListener('click', () => $('sbImport').close());
+
+// sbDoes lists what a reward or alert does: sound, chat, OBS actions.
+function sbDoes(sound, chat, obs) {
+  const parts = [];
+  if (sound) parts.push(t('sbimport.sound', { file: basename(sound) }));
+  if (chat) parts.push(t('sbimport.chat', { text: chat }));
+  if (obs && obs.length) {
+    parts.push(t('sbimport.obs', { actions: obs.map((a) => (a.scene ? a.scene + ' / ' : '') + a.source + ' (' + t('obsact.' + a.action) + ')').join(', ') }));
+  }
+  return parts.join(' · ');
+}
 
 function sbRow(r) {
   const li = el('li', {}, el('b', {}, r.name || '?'));
   if (r.skip) {
+    if (r.kind === SB_IMPORT_EVENT && r.eventKind) li.append(el('span', {}, t('sbimport.event', { event: t('event.' + r.eventKind) })));
     li.append(el('span', {}, r.skip));
   } else if (r.kind === SB_IMPORT_COMMAND) {
     li.append(el('span', {}, cmdNames(r.command) + ': ' + cmdAnswer(r.command)), el('span', {}, cmdSummary(r.command)));
-  } else {
+    if (r.command.obs && r.command.obs.length) li.append(el('span', {}, sbDoes('', '', r.command.obs)));
+  } else if (r.kind === SB_IMPORT_TIMER) {
     li.append(el('span', {}, timerSummary(r.timer)), el('span', {}, timerMessages(r.timer)[0] || ''));
+  } else if (r.kind === SB_IMPORT_REWARD) {
+    li.append(el('span', {}, t('sbimport.reward', { title: r.sound.reward_title })), el('span', {}, sbDoes(r.sound.file, '', r.sound.obs)));
+  } else {
+    li.append(el('span', {}, t('sbimport.event', { event: t('event.' + r.eventKind) })), el('span', {}, sbDoes(r.event.sound, r.event.chat, r.event.obs)));
   }
   for (const n of r.notes || []) li.append(el('span', { class: 'sb-note' }, n));
   return li;
@@ -1614,9 +1638,10 @@ $('sbCheck').addEventListener('click', async () => {
 $('sbDo').addEventListener('click', async () => {
   $('sbDo').disabled = true;
   try {
-    const res = await App().ImportStreamerbot($('sbCode').value);
+    const on = $('sbEnable').checked;
+    const res = await App().ImportStreamerbot($('sbCode').value, on);
     $('sbImport').close();
-    toast(t('sbimport.done', { commands: num(res.commands), timers: num(res.timers) }));
+    toast(t(on ? 'sbimport.done' : 'sbimport.doneOff', { commands: num(res.commands), timers: num(res.timers), rewards: num(res.rewards), events: num(res.events) }));
     refresh();
   } catch (e) { editorFailed('sbError', e); } finally { $('sbDo').disabled = false; }
 });
