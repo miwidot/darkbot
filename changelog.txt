@@ -1,3 +1,26 @@
+2026-12-29 18:47 +08 — Spotify login finishes by itself
+- While a Spotify login waits, darkbot listens on 127.0.0.1 for the browser
+  coming back and finishes the login without copying the address. User
+  decision: the one exception to "no ports", as RFC 8252 recommends for
+  desktop apps.
+- The listener: 127.0.0.1 only; opened by "Connect Spotify", closed after
+  the login, on cancel, on exit or after 10 minutes; answers only
+  GET /callback with this login's state and a 127.0.0.1 Host header (DNS
+  rebinding gets 404); the browser page loads and runs nothing (CSP) and
+  shows values as text only. The code stays useless without the PKCE
+  verifier.
+- Port 43117 taken: darkbot uses a free port, which Spotify accepts for
+  PKCE logins (redirect_uri docs); the exchange repeats that address.
+- Pasting the address stays as the fallback (listener could not open, or
+  the wait ran out). "Open again" reopens the listener on the same address.
+- Browser and paste can't both exchange: one at a time, the second finds the
+  login done.
+- UI: the login box says darkbot is waiting; the paste text only shows when
+  it is needed. README updated.
+- Tests: listener success and close, refused requests (path, host, method,
+  state, error), failed exchange keeps waiting, escaping, headers, lifetime,
+  port fallback, exchange redirect, cancel closes the port.
+
 2026-11-25 17:31 +08 — Release v0.7.10
 - Greetings name the viewer even when the text or file line has no {user}.
 

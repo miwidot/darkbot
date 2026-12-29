@@ -124,7 +124,10 @@ type App struct {
 	loginCode   *twitch.DeviceCode
 	update      *selfupdate.Info
 	updating    bool
-	spLogin     *spotify.PendingLogin   // Spotify login waiting for the pasted address
+	spLogin     *spotify.PendingLogin   // Spotify login waiting for the browser's redirect
+	spCallback  *spotify.Callback       // listener for spLogin's redirect (nil: paste only)
+	spFinishMu  sync.Mutex              // one Spotify code exchange at a time (browser vs. paste)
+	spListenMu  sync.Mutex              // one reopen of the listener at a time (double click)
 	ytConnect   context.CancelFunc      // waiting for Allow in Pear Desktop (songs_app.go)
 	fw          *twitch.FollowerWatcher // unfollow detection, nil when off
 	fwCancel    context.CancelFunc
@@ -395,6 +398,10 @@ func (a *App) stopAll() {
 		a.st.Flush()
 		a.act.Flush()
 		a.obs.Disconnect()
+		a.mu.Lock()
+		cb := a.spCallback
+		a.mu.Unlock()
+		cb.Close()
 		tray.Stop()
 	})
 }
@@ -434,7 +441,10 @@ type State struct {
 	// SpotifyUser is the connected Spotify account ("" = not connected).
 	SpotifyUser         string `json:"spotifyUser"`
 	SpotifyLoginPending bool   `json:"spotifyLoginPending"`
-	SpotifyRedirectURI  string `json:"spotifyRedirectUri"`
+	// SpotifyCallback: darkbot listens for the browser, so the login
+	// finishes by itself; otherwise the address has to be pasted.
+	SpotifyCallback    bool   `json:"spotifyCallback"`
+	SpotifyRedirectURI string `json:"spotifyRedirectUri"`
 	// Token health for the dashboard ("Logins" panel).
 	TwitchHealth  twitch.Health  `json:"twitchHealth"`
 	SpotifyHealth spotify.Health `json:"spotifyHealth"`
@@ -494,6 +504,7 @@ func (a *App) GetState() State {
 		s.OBSScene = &st
 	}
 	s.SpotifyLoginPending = a.spLogin != nil
+	s.SpotifyCallback = a.spLogin != nil && a.spCallback.Active()
 	s.YTMusicConnecting = a.ytConnect != nil
 	a.mu.Unlock()
 	return s
@@ -1174,8 +1185,9 @@ func (a *App) SaveSongSettings(s config.SongRequests) error {
 	return a.uiErr(err)
 }
 
-// SpotifyStartLogin opens Spotify's consent page in the browser. The user
-// then pastes the address they land on into SpotifyFinishLogin.
+// SpotifyStartLogin opens Spotify's consent page in the browser. darkbot
+// listens on 127.0.0.1 for the redirect and finishes by itself; if it
+// can't, the user pastes the address they land on into SpotifyFinishLogin.
 //
 // A login that is already waiting (same Client ID) is opened again instead
 // of replaced: a new one would make the address from the first browser tab
@@ -1186,21 +1198,83 @@ func (a *App) SpotifyStartLogin() error {
 	p := a.spLogin
 	a.mu.Unlock()
 	if p.Matches(clientID) {
+		a.spotifyListenAgain(p)
 		runtime.BrowserOpenURL(a.ctx, p.URL)
-		a.log.Infof("Spotify login opened again in the browser (still waiting for the address)")
+		a.log.Infof("Spotify login opened again in the browser (still waiting)")
 		return nil
 	}
-	p, err := spotify.NewLogin(clientID)
+	a.dropSpotifyLogin()
+	cb, err := spotify.ListenCallback(nil)
+	redirect := ""
 	if err != nil {
+		a.log.Warnf("Spotify login: could not listen on 127.0.0.1 for the browser (%v); paste the address from the browser instead", err)
+	} else {
+		redirect = cb.RedirectURI()
+	}
+	p, err = spotify.NewLogin(clientID, redirect)
+	if err != nil {
+		cb.Close()
 		return a.uiErr(err)
 	}
 	a.mu.Lock()
 	a.spLogin = p
 	a.mu.Unlock()
+	if cb != nil {
+		a.serveSpotifyCallback(cb, p)
+	}
 	a.emitState()
 	runtime.BrowserOpenURL(a.ctx, p.URL)
-	a.log.Infof("Spotify login started in the browser")
+	if cb != nil {
+		a.log.Infof("Spotify login started in the browser; waiting on %s for up to %s", cb.RedirectURI(), spotify.CallbackLifetime)
+	} else {
+		a.log.Infof("Spotify login started in the browser")
+	}
 	return nil
+}
+
+// serveSpotifyCallback makes cb answer the browser for login p.
+func (a *App) serveSpotifyCallback(cb *spotify.Callback, p *spotify.PendingLogin) {
+	a.mu.Lock()
+	a.spCallback = cb
+	a.mu.Unlock()
+	cb.Serve(spotify.CallbackConfig{
+		State:   p.State,
+		Finish:  func(code string) error { return a.finishSpotifyLogin(p, code) },
+		Lang:    a.lang,
+		Log:     a.log,
+		OnClose: a.emitState, // the UI switches to "paste the address"
+	})
+}
+
+// spotifyListenAgain reopens the listener for a pending login whose
+// listener stopped (wait ran out), on the address the login was sent with.
+// If that fails, pasting still works.
+func (a *App) spotifyListenAgain(p *spotify.PendingLogin) {
+	a.spListenMu.Lock()
+	defer a.spListenMu.Unlock()
+	a.mu.Lock()
+	active := a.spCallback.Active()
+	a.mu.Unlock()
+	addr := spotify.CallbackAddrOf(p.RedirectURI)
+	if active || addr == "" {
+		return
+	}
+	cb, err := spotify.ListenCallback([]string{addr})
+	if err != nil {
+		a.log.Warnf("Spotify login: could not listen on %s again (%v); paste the address from the browser instead", addr, err)
+		return
+	}
+	a.serveSpotifyCallback(cb, p)
+	a.emitState()
+}
+
+// dropSpotifyLogin forgets the pending login and closes its listener.
+func (a *App) dropSpotifyLogin() {
+	a.mu.Lock()
+	cb := a.spCallback
+	a.spLogin, a.spCallback = nil, nil
+	a.mu.Unlock()
+	cb.Close()
 }
 
 // SpotifyOpenLogin opens the pending login page again (closed tab etc.).
@@ -1209,6 +1283,7 @@ func (a *App) SpotifyOpenLogin() {
 	p := a.spLogin
 	a.mu.Unlock()
 	if p != nil {
+		a.spotifyListenAgain(p)
 		runtime.BrowserOpenURL(a.ctx, p.URL)
 	}
 }
@@ -1226,26 +1301,39 @@ func (a *App) SpotifyFinishLogin(pasted string) error {
 		a.log.Warnf("Spotify login: %v", i18n.Localize(err, "en"))
 		return a.uiErr(err)
 	}
+	return a.uiErr(a.finishSpotifyLogin(p, code))
+}
+
+// finishSpotifyLogin exchanges the code of login p, from the browser or
+// pasted. One at a time: the second of two attempts finds the login done.
+func (a *App) finishSpotifyLogin(p *spotify.PendingLogin, code string) error {
+	a.spFinishMu.Lock()
+	defer a.spFinishMu.Unlock()
+	a.mu.Lock()
+	current := a.spLogin == p
+	a.mu.Unlock()
+	if !current { // finished, cancelled or replaced meanwhile
+		return i18n.E("err.spotifyNoLogin")
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, spotifyLoginTimeout)
 	defer cancel()
 	tok, err := a.sp.Login(ctx, p, code)
 	if err != nil {
 		a.log.Errorf("Spotify login failed: %v", err)
-		return a.uiErr(err)
+		return err
 	}
-	a.mu.Lock()
-	a.spLogin = nil
-	a.mu.Unlock()
+	a.dropSpotifyLogin()
 	a.log.Infof("Connected to Spotify as %s (permissions: %s)", tok.DisplayName, tok.Scope)
 	a.emitState()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "spotifyConnected")
+	}
 	return nil
 }
 
 // SpotifyCancelLogin drops a pending login.
 func (a *App) SpotifyCancelLogin() {
-	a.mu.Lock()
-	a.spLogin = nil
-	a.mu.Unlock()
+	a.dropSpotifyLogin()
 	a.emitState()
 }
 

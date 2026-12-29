@@ -37,7 +37,7 @@ func (nopLog) Warnf(string, ...any)  {}
 func (nopLog) Errorf(string, ...any) {}
 
 func TestNewLoginPKCE(t *testing.T) {
-	p, err := NewLogin(" cid ")
+	p, err := NewLogin(" cid ", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,13 +53,13 @@ func TestNewLoginPKCE(t *testing.T) {
 	if q.Get("client_id") != "cid" || q.Get("redirect_uri") != RedirectURI || q.Get("response_type") != "code" || q.Get("state") != p.State {
 		t.Fatalf("bad authorize query %v", q)
 	}
-	if _, err := NewLogin("  "); err == nil {
+	if _, err := NewLogin("  ", ""); err == nil {
 		t.Fatal("empty client id must fail")
 	}
 }
 
 func TestPendingLoginMatches(t *testing.T) {
-	p, err := NewLogin("cid")
+	p, err := NewLogin("cid", "")
 	if err != nil {
 		t.Fatal(err)
 	}

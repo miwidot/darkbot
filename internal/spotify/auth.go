@@ -10,14 +10,16 @@
 // client secret (verified 2026-11-17,
 // https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow).
 //
-// No port: Spotify only redirects to a registered URI, and for apps on the
+// Redirect: Spotify only redirects to a registered URI, and for apps on the
 // user's computer that is a loopback address
 // (https://developer.spotify.com/documentation/web-api/concepts/redirect_uri,
-// "localhost" is not allowed, 127.0.0.1 is). darkbot does NOT listen there.
-// The browser shows "can't connect", and the user pastes the address from
-// the address bar into darkbot. The code in it is useless without the PKCE
-// verifier that only darkbot holds, so a program that happens to listen on
-// that port cannot use it.
+// "localhost" is not allowed, 127.0.0.1 is). While a login waits, darkbot
+// listens there for the browser (callback.go), only on 127.0.0.1, only for
+// that one login, and closes the port right after it (RFC 8252 §7.3). If
+// that port can't be opened, or the wait ran out, the browser shows "can't
+// connect" and the user pastes the address from the address bar into
+// darkbot instead. Either way the code is useless without the PKCE verifier
+// that only darkbot holds, so another program on that port cannot use it.
 package spotify
 
 import (
@@ -38,9 +40,17 @@ import (
 )
 
 // RedirectURI must be registered exactly like this in the streamer's Spotify
-// app. The port is arbitrary (nothing listens there); it only has to be the
-// same in the app settings and here.
-const RedirectURI = "http://127.0.0.1:43117/callback"
+// app. The port is arbitrary; it only has to be the same in the app settings
+// and here. For PKCE logins Spotify accepts any port on a loopback address
+// with a registered path, which lets darkbot fall back to a free port when
+// this one is taken (redirect_uri page, "Loopback addresses").
+const RedirectURI = "http://" + loopbackHost + ":" + registeredPort + callbackPath
+
+const (
+	loopbackHost   = "127.0.0.1"
+	registeredPort = "43117"
+	callbackPath   = "/callback"
+)
 
 // Scopes darkbot asks for (Spotify Web API reference):
 //   - user-modify-playback-state: add to queue, skip (both Spotify Premium only)
@@ -87,12 +97,14 @@ type Token struct {
 // (https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens).
 const RefreshTokenLifetimeMonths = 6
 
-// PendingLogin is a started login waiting for the pasted redirect address.
+// PendingLogin is a started login waiting for the browser's redirect, which
+// arrives at the callback listener or is pasted by the user.
 type PendingLogin struct {
-	ClientID string
-	Verifier string
-	State    string
-	URL      string // open this in the browser
+	ClientID    string
+	Verifier    string
+	State       string
+	RedirectURI string // sent to Spotify; the code exchange must repeat it
+	URL         string // open this in the browser
 }
 
 func randomString(n int) (string, error) {
@@ -103,8 +115,13 @@ func randomString(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// NewLogin prepares the PKCE values and the authorize URL.
-func NewLogin(clientID string) (*PendingLogin, error) {
+// NewLogin prepares the PKCE values and the authorize URL. redirectURI is
+// where Spotify sends the browser back: the callback listener's address, or
+// RedirectURI when there is none (empty means RedirectURI).
+func NewLogin(clientID, redirectURI string) (*PendingLogin, error) {
+	if redirectURI == "" {
+		redirectURI = RedirectURI
+	}
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {
 		return nil, i18n.E("err.spotifyClientID")
@@ -121,13 +138,16 @@ func NewLogin(clientID string) (*PendingLogin, error) {
 	q := url.Values{
 		"client_id":             {clientID},
 		"response_type":         {"code"},
-		"redirect_uri":          {RedirectURI},
+		"redirect_uri":          {redirectURI},
 		"state":                 {state},
 		"scope":                 {strings.Join(Scopes, " ")},
 		"code_challenge_method": {"S256"},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(sum[:])},
 	}
-	return &PendingLogin{ClientID: clientID, Verifier: verifier, State: state, URL: authorizeURL + "?" + q.Encode()}, nil
+	return &PendingLogin{
+		ClientID: clientID, Verifier: verifier, State: state, RedirectURI: redirectURI,
+		URL: authorizeURL + "?" + q.Encode(),
+	}, nil
 }
 
 // Matches reports whether p is a login waiting for clientID (nil: no).
@@ -149,7 +169,13 @@ func (p *PendingLogin) CodeFromPaste(pasted string) (string, error) {
 	if err != nil {
 		return "", i18n.E("err.spotifyPasteInvalid")
 	}
-	q := u.Query()
+	return p.codeFromQuery(u.Query())
+}
+
+// codeFromQuery checks Spotify's redirect parameters: an error the user or
+// Spotify reported, the state of this login, and the code
+// (https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow).
+func (p *PendingLogin) codeFromQuery(q url.Values) (string, error) {
 	if e := q.Get("error"); e != "" {
 		return "", i18n.E("err.spotifyDenied", "reason", e)
 	}
@@ -171,12 +197,20 @@ type tokenResponse struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// redirect is the redirect URI this login was started with.
+func (p *PendingLogin) redirect() string {
+	if p.RedirectURI == "" {
+		return RedirectURI
+	}
+	return p.RedirectURI
+}
+
 // Exchange trades the code for a token.
 func (p *PendingLogin) Exchange(ctx context.Context, code string) (*Token, error) {
 	return postToken(ctx, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {code},
-		"redirect_uri":  {RedirectURI},
+		"redirect_uri":  {p.redirect()},
 		"client_id":     {p.ClientID},
 		"code_verifier": {p.Verifier},
 	}, "")

@@ -38,7 +38,7 @@ darkbot does the sound part of tools like Streamer.bot, and nothing else: one wi
 
 ## What it deliberately doesn't do
 
-- No open network ports, no local web server, no browser source. It's a desktop app; the window *is* the app. Alerts reach OBS through OBS's own websocket, which darkbot connects to.
+- No open network ports, no local web server, no browser source. It's a desktop app; the window *is* the app. Alerts reach OBS through OBS's own websocket, which darkbot connects to. The one exception: while you connect Spotify, darkbot listens on `127.0.0.1` (this computer only) for the browser coming back, and closes that port as soon as the login is done, cancelled, or after 10 minutes.
 - No moderation bot: no timeouts, bans, filters or loyalty points. Chat commands answer with text you wrote, and viewers can never make your account post their own words (only their name, or a valid Twitch login for `{target}`).
 - No chat spam: everything darkbot posts counts against one budget (60 messages per 30 s, Twitch mutes accounts at 100), thank-you messages for events against their own (15 per 30 s, so a follow-bot wave can't flood your chat), and song requests are capped at 10 per minute for the whole channel.
 - No cloud, no telemetry, no account. Your settings stay on your computer; the Twitch, Spotify and Pear Desktop logins and the OBS password live in the OS keychain (a 0600 file only where no keychain is available). Logging out also invalidates the Twitch login at Twitch.
@@ -87,7 +87,8 @@ Spotify only lets an app in Development Mode serve 5 users, and the extended quo
 2. Add the redirect URI `http://127.0.0.1:43117/callback` exactly like this.
 3. Tick **Web API**, accept the terms, save.
 4. Copy the app's **Client ID** into darkbot (Settings, Song requests) and click **Connect Spotify**.
-5. Allow access in the browser. The browser then shows "This site can't be reached". **That's expected**, because darkbot opens no port. Copy the whole address from the address bar into darkbot and click **Finish connecting**. The code in that address only works together with a secret that never leaves darkbot (PKCE).
+5. Allow access in the browser. darkbot waits for the browser on `127.0.0.1` and connects by itself; the browser tab then says "Spotify connected" and can be closed. If port 43117 is taken, darkbot uses a free one (Spotify allows that for this kind of login).
+6. Only if the browser shows "This site can't be reached" instead (the wait ran out, or something blocked the port): copy the whole address from the address bar into darkbot and click **Finish connecting**. Either way the code only works together with a secret that never leaves darkbot (PKCE).
 
 Requirements and limits:
 
@@ -96,7 +97,7 @@ Requirements and limits:
 
 ### YouTube Music
 
-YouTube Music has no public API for the queue. darkbot uses [Pear Desktop](https://github.com/pear-devs/pear-desktop) (formerly th-ch/youtube-music), the free open-source YouTube Music app for Windows, macOS and Linux. Its **API Server** plugin lets other programs search, queue and skip. darkbot connects to it on `127.0.0.1` as a client; darkbot itself still opens no port.
+YouTube Music has no public API for the queue. darkbot uses [Pear Desktop](https://github.com/pear-devs/pear-desktop) (formerly th-ch/youtube-music), the free open-source YouTube Music app for Windows, macOS and Linux. Its **API Server** plugin lets other programs search, queue and skip. darkbot connects to it on `127.0.0.1` as a client; darkbot opens no port for it.
 
 1. Install Pear Desktop and sign in to YouTube Music there.
 2. In Pear Desktop open the Plugins menu and turn on **API Server [Beta]**.
@@ -185,7 +186,7 @@ internal/selfupdate/   verified GitHub release updates
 internal/audio/        pure-Go decoding for validation and length
 internal/backup/       settings + their files as one ZIP, and restoring it
 internal/config/       settings file (atomic writes)
-internal/spotify/      Spotify PKCE login (paste flow, no port) and Web API client
+internal/spotify/      Spotify PKCE login (127.0.0.1 callback while logging in, paste fallback) and Web API client
 internal/ytmusic/      YouTube Music through Pear Desktop's API Server (client only)
 frontend/dist/overlay/ the Now Playing page (six designs), used by OBS and the previews
 internal/songs/        chat commands !sr !song !next !queue !skip

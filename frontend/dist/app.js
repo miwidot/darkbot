@@ -1972,6 +1972,10 @@ function renderSongs() {
   $('spotifyLogout').classList.toggle('hidden', !connected);
   $('spotifyRedirect').value = state.spotifyRedirectUri;
   $('spotifyPasteBox').classList.toggle('hidden', !state.spotifyLoginPending);
+  // While darkbot waits for the browser the login finishes by itself; the
+  // paste field stays as the fallback.
+  $('spotifyWaitHelp').classList.toggle('hidden', !state.spotifyCallback);
+  $('spotifyPasteHelp').classList.toggle('hidden', !!state.spotifyCallback);
   $('spotifyLogin').textContent = connected ? t('songs.reconnect') : t('songs.connect');
   // Open the setup steps until Spotify is connected.
   if (!connected && !sec.dataset.setupShown) { $('spotifySetup').open = true; sec.dataset.setupShown = '1'; }
@@ -2042,7 +2046,7 @@ $('spotifyLogin').addEventListener('click', async () => {
   await call('SpotifyStartLogin');
   $('spotifyPaste').value = '';
   await refresh();
-  $('spotifyPaste').focus();
+  if (!state.spotifyCallback) $('spotifyPaste').focus();
 });
 $('spotifyReopen').addEventListener('click', () => App().SpotifyOpenLogin());
 $('spotifyCancel').addEventListener('click', async () => { await App().SpotifyCancelLogin(); refresh(); });
@@ -2050,9 +2054,7 @@ $('spotifyFinish').addEventListener('click', async () => {
   $('spotifyFinish').disabled = true;
   try {
     await call('SpotifyFinishLogin', $('spotifyPaste').value);
-    $('spotifyPaste').value = '';
-    $('spotifySetup').open = false;
-    toast(t('songs.connectedToast'));
+    // Success is handled by the 'spotifyConnected' event, as for the browser.
   } catch (e) {
     // The toast shows why; an empty field makes clear the next try needs
     // a fresh address.
@@ -2062,6 +2064,13 @@ $('spotifyFinish').addEventListener('click', async () => {
     refresh();
   }
 });
+// Spotify connected, through the browser or the pasted address.
+function onSpotifyConnected() {
+  $('spotifyPaste').value = '';
+  $('spotifySetup').open = false;
+  toast(t('songs.connectedToast'));
+  refresh();
+}
 $('spotifyPaste').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('spotifyFinish').click(); });
 $('spotifyLogout').addEventListener('click', async () => { await call('SpotifyLogout'); refresh(); });
 // Switching YouTube Music on opens its steps right away.
@@ -2390,6 +2399,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   window.runtime.EventsOn('play', playSound);
   window.runtime.EventsOn('activity', onActivity);
   window.runtime.EventsOn('stats', loadStats);
+  window.runtime.EventsOn('spotifyConnected', onSpotifyConnected);
   window.runtime.EventsOn('log', () => { if ($('settings').open && $('sec-log').classList.contains('active')) renderLog(); });
   languages = (await App().GetLanguages()) || languages;
   eventKinds = (await App().GetEventKinds()) || [];
