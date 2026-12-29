@@ -513,7 +513,7 @@ func (o *Client) Show(ctx context.Context, a Alert, soundInput string) (hide fun
 			WithInputName(videoInput).WithMediaAction(restartAction)); err != nil {
 			return nil, 0, fmt.Errorf("start the alert video: %w", err)
 		}
-		length = videoLength(ctx, c)
+		length = mediaLength(ctx, c, videoInput)
 	}
 	// Hide through the connection current at that time: OBS may have
 	// reconnected while the alert was showing.
@@ -593,13 +593,14 @@ func enable(c *goobs.Client, id int, on bool) error {
 	return nil
 }
 
-// videoLength asks OBS for the alert video's length once it plays.
-func videoLength(ctx context.Context, c *goobs.Client) time.Duration {
+// mediaLength asks OBS how long a media source still plays once it
+// started (0 = unknown).
+func mediaLength(ctx context.Context, c *goobs.Client, input string) time.Duration {
 	deadline := time.Now().Add(mediaDurationWait)
 	for time.Now().Before(deadline) {
-		st, err := c.MediaInputs.GetMediaInputStatus(mediainputs.NewGetMediaInputStatusParams().WithInputName(videoInput))
+		st, err := c.MediaInputs.GetMediaInputStatus(mediainputs.NewGetMediaInputStatusParams().WithInputName(input))
 		if err == nil && st.MediaDuration > 0 {
-			return time.Duration(st.MediaDuration) * time.Millisecond
+			return max(time.Duration(st.MediaDuration-st.MediaCursor)*time.Millisecond, 0)
 		}
 		select {
 		case <-ctx.Done():

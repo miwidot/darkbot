@@ -41,6 +41,17 @@ type Overlay interface {
 	ShowAlert(ctx context.Context, a Alert) (hide func(), length time.Duration, err error)
 }
 
+// OBSRunner does OBS actions (config.OBSAction) in OBS. RunAction returns
+// how long a started video plays (0 = unknown or nothing started).
+type OBSRunner interface {
+	RunAction(ctx context.Context, a config.OBSAction) (time.Duration, error)
+}
+
+// MaxOBSWait caps how long the queue waits for a video an OBS action
+// started, so a looping or endless media source can't block every sound
+// after it.
+const MaxOBSWait = 3 * time.Minute
+
 // Logger is what the bot needs for logging.
 type Logger interface {
 	Infof(format string, args ...any)
@@ -94,6 +105,8 @@ type Bot struct {
 	// overlay returns where alerts are shown, nil while unavailable (OBS
 	// not connected).
 	overlay func() Overlay
+	// obs returns where OBS actions run, nil while OBS is not connected.
+	obs func() OBSRunner
 
 	running   chan struct{}  // closed when Run returns
 	resolving sync.WaitGroup // fulfill/reject calls in flight
@@ -114,6 +127,9 @@ func (b *Bot) SetResolver(fn func(r twitch.Redemption, fulfill bool)) { b.resolv
 
 // SetOverlay installs where alerts are shown. Call before Run.
 func (b *Bot) SetOverlay(fn func() Overlay) { b.overlay = fn }
+
+// SetOBS installs where OBS actions run. Call before Run.
+func (b *Bot) SetOBS(fn func() OBSRunner) { b.obs = fn }
 
 // SetLocalizer sets how errors are worded in activity events. Call before Run.
 func (b *Bot) SetLocalizer(fn func(error) string) { b.localize = fn }
@@ -236,6 +252,15 @@ func (b *Bot) play(ctx context.Context, j job) {
 			}()
 		}
 	}
+	if len(j.sound.OBS) > 0 {
+		until, err := b.runOBS(ctx, j)
+		if j.sound.File == "" && j.alert == nil { // only OBS actions
+			b.finishOBSOnly(ctx, j, until, err)
+			return
+		}
+		// The next sound waits until the video is over, as for alerts.
+		defer waitUntil(ctx, until)
+	}
 	if j.sound.File == "" {
 		return // alert only
 	}
@@ -256,6 +281,66 @@ func (b *Bot) play(ctx context.Context, j job) {
 	}
 	b.emitJob(ActDone, j, "")
 	b.finish(j.sound, j.red, true)
+}
+
+// runOBS does the job's OBS actions in order and says until when a video
+// they started plays. A failing action is logged and the others still
+// run; the first error is returned only when none worked.
+func (b *Bot) runOBS(ctx context.Context, j job) (until time.Time, err error) {
+	var run OBSRunner
+	if b.obs != nil {
+		run = b.obs()
+	}
+	if run == nil {
+		b.log.Warnf("OBS actions of %q skipped: OBS is not connected", j.sound.RewardTitle)
+		return time.Time{}, i18n.E("err.obsOffline")
+	}
+	start := time.Now()
+	var longest time.Duration
+	worked := false
+	for _, a := range j.sound.OBS {
+		d, aerr := run.RunAction(ctx, a)
+		if aerr != nil {
+			b.log.Errorf("OBS action for %q (%s %s %q) failed: %v", j.sound.RewardTitle, a.Kind, a.Action, a.Source, aerr)
+			if err == nil {
+				err = aerr
+			}
+			continue
+		}
+		worked = true
+		longest = max(longest, d)
+	}
+	if !worked {
+		return time.Time{}, err
+	}
+	return start.Add(min(longest, MaxOBSWait)), nil
+}
+
+// finishOBSOnly ends a job that only has OBS actions: like a sound, it
+// counts as played once the video is over, or as failed (refunded) when
+// no action worked.
+func (b *Bot) finishOBSOnly(ctx context.Context, j job, until time.Time, err error) {
+	if err != nil {
+		b.emitJob(ActError, j, b.errText(err))
+		b.finish(j.sound, j.red, false)
+		return
+	}
+	b.emitJob(ActPlaying, j, "")
+	waitUntil(ctx, until)
+	b.emitJob(ActDone, j, "")
+	b.finish(j.sound, j.red, true)
+}
+
+// waitUntil returns at t or when ctx ends.
+func waitUntil(ctx context.Context, t time.Time) {
+	d := time.Until(t)
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 // showAlert starts the job's alert and says until when it stays.

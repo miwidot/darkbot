@@ -192,6 +192,7 @@ func NewApp(log *applog.Log) (*App, error) {
 	})
 	a.bot.SetResolver(a.resolveRedemption)
 	a.bot.SetOverlay(a.overlay)
+	a.bot.SetOBS(a.obsRunner)
 	a.bot.SetLocalizer(func(err error) string { return i18n.Localize(err, a.lang()) })
 	a.cb = a.newChatBot()
 	a.clip = a.newClips()
@@ -794,14 +795,20 @@ func (a *App) SaveSound(s config.Sound) (config.Sound, error) {
 func (a *App) saveSound(s config.Sound) (config.Sound, error) {
 	s.File = strings.TrimSpace(s.File)
 	s.RewardTitle = strings.TrimSpace(s.RewardTitle)
-	if s.File == "" {
+	var err error
+	if s.OBS, err = config.NormalizeOBSActions(s.OBS); err != nil {
+		return s, err
+	}
+	switch {
+	case s.File == "" && len(s.OBS) == 0:
 		return s, i18n.E("err.chooseFile")
-	}
-	if !filepath.IsAbs(s.File) {
+	case s.File == "": // only OBS actions (e.g. a video set up in OBS)
+	case !filepath.IsAbs(s.File):
 		return s, i18n.E("err.pathAbsolute")
-	}
-	if _, err := audio.Check(s.File); err != nil {
-		return s, readErr(err)
+	default:
+		if _, err := audio.Check(s.File); err != nil {
+			return s, readErr(err)
+		}
 	}
 	if s.ID == "" {
 		s.ID = config.NewID()

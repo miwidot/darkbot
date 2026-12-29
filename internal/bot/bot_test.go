@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -437,5 +438,155 @@ func TestCooldownRelease(t *testing.T) {
 	c.Release(s, "u1", now) // stale release: must not undo the newer try
 	if _, blocked := c.Try(s, "u2", now.Add(2*time.Second)); !blocked {
 		t.Fatal("a release must only undo its own try")
+	}
+}
+
+// fakeOBS records OBS actions; each started video plays for length.
+type fakeOBS struct {
+	mu     sync.Mutex
+	ran    []string
+	length time.Duration
+	fail   map[string]bool // source -> fails
+}
+
+func (f *fakeOBS) RunAction(_ context.Context, a config.OBSAction) (time.Duration, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ran = append(f.ran, a.Source)
+	if f.fail[a.Source] {
+		return 0, errors.New("no such source")
+	}
+	return f.length, nil
+}
+
+func (f *fakeOBS) calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.ran)
+}
+
+// obsBot runs a bot with one reward that only has OBS actions; resolved
+// receives true (fulfilled) or false (refunded) per redemption.
+func obsBot(t *testing.T, obs OBSRunner, acts ...config.OBSAction) (b *Bot, resolved chan bool, activity chan Activity) {
+	t.Helper()
+	store, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Update(func(c *config.Config) {
+		c.Sounds = []config.Sound{{ID: "clip", RewardID: "r1", RewardTitle: "Cheeki Breeki", Managed: true, Enabled: true, OBS: acts}}
+	})
+	activity = make(chan Activity, 16)
+	b = New(store, nopLogger{}, func() Output { t.Error("no sound to play"); return nil }, func(a Activity) { activity <- a })
+	resolved = make(chan bool, 4)
+	b.SetResolver(func(_ twitch.Redemption, ok bool) { resolved <- ok })
+	b.SetOBS(func() OBSRunner { return obs })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go b.Run(ctx)
+	return b, resolved, activity
+}
+
+func waitResolved(t *testing.T, resolved chan bool) bool {
+	t.Helper()
+	select {
+	case ok := <-resolved:
+		return ok
+	case <-time.After(2 * time.Second):
+		t.Fatal("redemption never resolved")
+		return false
+	}
+}
+
+// A reward with only OBS actions runs them, waits for the video and
+// counts as played.
+func TestOBSOnlyRewardWaitsForVideo(t *testing.T) {
+	const video = 300 * time.Millisecond
+	obs := &fakeOBS{length: video}
+	b, resolved, _ := obsBot(t, obs,
+		config.OBSAction{Kind: config.OBSVisibility, Scene: "s", Source: "Frame", Action: config.ShowSource},
+		config.OBSAction{Kind: config.OBSMedia, Source: "Clip", Action: config.MediaRestart})
+	start := time.Now()
+	b.HandleRedemption(twitch.Redemption{RewardID: "r1", RewardTitle: "Cheeki Breeki", UserID: "u", UserName: "Kim"})
+	if !waitResolved(t, resolved) {
+		t.Fatal("refunded, want fulfilled")
+	}
+	if took := time.Since(start); took < video {
+		t.Fatalf("resolved after %s, before the %s video ended", took, video)
+	}
+	if got := obs.calls(); !slices.Equal(got, []string{"Frame", "Clip"}) {
+		t.Fatalf("ran %v", got)
+	}
+}
+
+// OBS not connected, or every action failing: nothing happened, so the
+// viewer gets the points back.
+func TestOBSOnlyRewardRefundsWhenNothingWorked(t *testing.T) {
+	for name, obs := range map[string]OBSRunner{
+		"offline":    nil,
+		"all failed": &fakeOBS{fail: map[string]bool{"Clip": true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, resolved, activity := obsBot(t, obs, config.OBSAction{Kind: config.OBSMedia, Source: "Clip", Action: config.MediaRestart})
+			b.HandleRedemption(twitch.Redemption{RewardID: "r1", RewardTitle: "Cheeki Breeki", UserID: "u", UserName: "Kim"})
+			if waitResolved(t, resolved) {
+				t.Fatal("fulfilled, want refunded")
+			}
+			deadline := time.After(2 * time.Second)
+			for {
+				select {
+				case a := <-activity:
+					if a.Kind == ActError {
+						return
+					}
+				case <-deadline:
+					t.Fatal("no error shown in the activity feed")
+				}
+			}
+		})
+	}
+}
+
+// One failing action of several doesn't undo the others.
+func TestOBSPartialFailureStillPlays(t *testing.T) {
+	obs := &fakeOBS{fail: map[string]bool{"Gone": true}}
+	b, resolved, _ := obsBot(t, obs,
+		config.OBSAction{Kind: config.OBSMedia, Source: "Gone", Action: config.MediaRestart},
+		config.OBSAction{Kind: config.OBSMedia, Source: "Clip", Action: config.MediaRestart})
+	b.HandleRedemption(twitch.Redemption{RewardID: "r1", RewardTitle: "Cheeki Breeki", UserID: "u", UserName: "Kim"})
+	if !waitResolved(t, resolved) {
+		t.Fatal("refunded although one action worked")
+	}
+}
+
+// With a sound, the OBS actions run first and the next job waits for the
+// video, as it waits for an alert.
+func TestSoundWithOBSWaitsForVideo(t *testing.T) {
+	const video = 300 * time.Millisecond
+	store, err := config.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := &fakeOBS{length: video}
+	out := &fakeOutput{played: make(chan string, 4)}
+	b := New(store, nopLogger{}, func() Output { return out }, nil)
+	b.SetOBS(func() OBSRunner { return obs })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.Run(ctx)
+	b.PlayEvent(config.Sound{ID: "a", File: "/a.mp3", OBS: []config.OBSAction{{Kind: config.OBSMedia, Source: "Clip", Action: config.MediaRestart}}}, nil, "")
+	b.PlayEvent(config.Sound{ID: "b", File: "/b.mp3"}, nil, "")
+	<-out.played
+	first := time.Now()
+	if len(obs.calls()) != 1 {
+		t.Fatal("OBS action must run before the sound")
+	}
+	select {
+	case <-out.played:
+		if gap := time.Since(first); gap < video/2 {
+			t.Fatalf("next sound after %s, the video still played", gap)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second sound never played")
 	}
 }

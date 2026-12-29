@@ -169,10 +169,10 @@ func (a *App) runAction(ev twitch.ChannelEvent) {
 			alert.Text = renderTemplate(act.OverlayText, ev, lang)
 		}
 	}
-	if act.Sound != "" || alert != nil {
+	if act.Sound != "" || alert != nil || len(act.OBS) > 0 {
 		a.bot.PlayEvent(config.Sound{
 			ID: eventSoundPrefix + ev.Kind, RewardTitle: i18n.T(lang, "event."+ev.Kind),
-			File: act.Sound, Volume: act.Volume, Enabled: true,
+			File: act.Sound, Volume: act.Volume, Enabled: true, OBS: act.OBS,
 		}, alert, ev.User)
 	}
 	if act.Shoutout && ev.Kind == twitch.EvRaid {
@@ -280,6 +280,11 @@ func (a *App) SaveEventAction(kind string, act config.EventAction) error {
 	if act.Seconds < 0 || act.Seconds > config.MaxAlertSeconds {
 		return a.uiErr(i18n.E("err.alertSeconds", "max", config.MaxAlertSeconds))
 	}
+	obsActs, err := config.NormalizeOBSActions(act.OBS)
+	if err != nil {
+		return a.uiErr(err)
+	}
+	act.OBS = obsActs
 	if utf8.RuneCountInString(act.Chat) > config.MaxChatTemplate {
 		return a.uiErr(i18n.E("err.chatTooLong", "max", config.MaxChatTemplate))
 	}
@@ -287,7 +292,7 @@ func (a *App) SaveEventAction(kind string, act config.EventAction) error {
 		// Never name people who unfollowed, neither in chat nor on screen.
 		act.Chat, act.OverlayText = "", ""
 	}
-	err := a.cfg.Update(func(c *config.Config) {
+	err = a.cfg.Update(func(c *config.Config) {
 		if c.Events == nil {
 			c.Events = map[string]config.EventAction{}
 		}

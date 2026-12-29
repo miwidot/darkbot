@@ -521,6 +521,11 @@
 </dialog>
 
 <!-- SOUND EDITOR -->
+<!-- OBS names for the OBS action rows (filled from OBS when an editor opens) -->
+<datalist id="obsScenes"></datalist>
+<datalist id="obsMedia"></datalist>
+<datalist id="obsAll"></datalist>
+
 <dialog class="modal" id="editor" aria-labelledby="editorTitle">
   <h2 id="editorTitle"></h2>
   <div class="segmented" role="radiogroup" data-i18n-aria-label="editor.rewardAria">
@@ -574,6 +579,12 @@
     <label for="edVolume"><span data-i18n="editor.volume"></span> <output id="edVolumeVal"></output> <span class="tip" tabindex="0" role="button" data-tip="tip.volume" data-i18n-aria-label="tip.more"></span></label>
     <input id="edVolume" type="range" min="0.05" max="1" step="0.05">
   </div>
+  <fieldset class="alert-box obs-box" id="edObs">
+    <legend><span data-i18n="obsact.title"></span> <span class="tip" tabindex="0" role="button" data-tip="tip.obsActions" data-i18n-aria-label="tip.more"></span></legend>
+    <div class="obs-rows"></div>
+    <p class="hint obs-state"></p>
+    <button type="button" class="btn quiet obs-add" data-i18n="obsact.add"></button>
+  </fieldset>
   <div class="grid2">
     <div class="field">
       <label for="edCooldown"><span data-i18n="editor.cooldown"></span> <span class="tip" tabindex="0" role="button" data-tip="tip.cooldown" data-i18n-aria-label="tip.more"></span></label>
@@ -631,6 +642,12 @@
         <input id="evSeconds" type="number" min="0" max="60" step="1">
       </div>
     </div>
+  </fieldset>
+  <fieldset class="alert-box obs-box" id="evObs">
+    <legend><span data-i18n="obsact.title"></span> <span class="tip" tabindex="0" role="button" data-tip="tip.obsActions" data-i18n-aria-label="tip.more"></span></legend>
+    <div class="obs-rows"></div>
+    <p class="hint obs-state"></p>
+    <button type="button" class="btn quiet obs-add" data-i18n="obsact.add"></button>
   </fieldset>
   <label class="check hidden" id="evShoutoutField"><input type="checkbox" id="evShoutout"> <span data-i18n="evedit.shoutout"></span> <span class="tip" tabindex="0" role="button" data-tip="tip.evShoutout" data-i18n-aria-label="tip.more"></span></label>
   <div class="field hidden" id="evLeadField">
@@ -714,6 +731,12 @@
     <label for="cmdVolume"><span data-i18n="editor.volume"></span> <output id="cmdVolumeVal"></output></label>
     <input id="cmdVolume" type="range" min="0.05" max="1" step="0.05">
   </div>
+  <fieldset class="alert-box obs-box" id="cmdObs">
+    <legend><span data-i18n="obsact.title"></span> <span class="tip" tabindex="0" role="button" data-tip="tip.obsActions" data-i18n-aria-label="tip.more"></span></legend>
+    <div class="obs-rows"></div>
+    <p class="hint obs-state"></p>
+    <button type="button" class="btn quiet obs-add" data-i18n="obsact.add"></button>
+  </fieldset>
   <p class="error hidden" id="cmdError" role="alert"></p>
   <div class="modal-actions">
     <button type="button" class="btn danger" id="cmdDelete" data-i18n="cmdedit.delete"></button>

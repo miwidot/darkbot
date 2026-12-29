@@ -58,7 +58,7 @@ func (a *App) newChatBot() *chatbot.Bot {
 		Play: func(c config.ChatCommand, user string) {
 			a.bot.PlayEvent(config.Sound{
 				ID: commandSoundPrefix + c.ID, RewardTitle: a.commandTitle(c),
-				File: c.Sound, Volume: c.Volume, Enabled: true,
+				File: c.Sound, Volume: c.Volume, Enabled: true, OBS: c.OBS,
 			}, nil, user)
 		},
 		Used:  func() { a.st.Command() },

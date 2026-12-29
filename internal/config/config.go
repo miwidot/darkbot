@@ -15,7 +15,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,6 +107,9 @@ type Sound struct {
 	MaxPerStream        int  `json:"max_per_stream,omitempty"`
 	MaxPerUserPerStream int  `json:"max_per_user_per_stream,omitempty"`
 	Enabled             bool `json:"enabled"`
+	// OBS: what darkbot does in OBS when the sound plays (video, show or
+	// hide a source). A reward may have only these and no file.
+	OBS []OBSAction `json:"obs,omitempty"`
 }
 
 // OBS holds the obs-websocket connection and the media-source output settings.
@@ -192,6 +194,8 @@ type EventAction struct {
 	// LeadSeconds (ad warning only): warn this long before the ad;
 	// 0 = DefaultAdLead.
 	LeadSeconds int `json:"lead_seconds,omitempty"`
+	// OBS: what darkbot does in OBS with the action (see Sound.OBS).
+	OBS []OBSAction `json:"obs,omitempty"`
 }
 
 // Ad warning lead time: Get Ad Schedule is read every few seconds while
@@ -278,6 +282,8 @@ type ChatCommand struct {
 	Sound   string  `json:"sound,omitempty"`
 	Volume  float64 `json:"volume,omitempty"`
 	Enabled bool    `json:"enabled"`
+	// OBS: what darkbot does in OBS when the command is used (see Sound.OBS).
+	OBS []OBSAction `json:"obs,omitempty"`
 }
 
 // ChatTimer posts one of its Messages every IntervalMinutes while the
@@ -633,9 +639,13 @@ func (c *Config) normalize() {
 func (c Config) Clone() Config {
 	out := c
 	out.Sounds = append([]Sound(nil), c.Sounds...)
+	for i := range out.Sounds {
+		out.Sounds[i].OBS = slices.Clone(out.Sounds[i].OBS)
+	}
 	out.Chat.Commands = make([]ChatCommand, len(c.Chat.Commands))
 	for i, cmd := range c.Chat.Commands {
 		cmd.Aliases = append([]string(nil), cmd.Aliases...)
+		cmd.OBS = slices.Clone(cmd.OBS)
 		out.Chat.Commands[i] = cmd
 	}
 	out.Chat.Timers = make([]ChatTimer, len(c.Chat.Timers))
@@ -645,7 +655,10 @@ func (c Config) Clone() Config {
 	}
 	if c.Events != nil {
 		out.Events = make(map[string]EventAction, len(c.Events))
-		maps.Copy(out.Events, c.Events)
+		for k, a := range c.Events {
+			a.OBS = slices.Clone(a.OBS)
+			out.Events[k] = a
+		}
 	}
 	return out
 }

@@ -65,7 +65,7 @@ func TestTPlaceholdersAndFallback(t *testing.T) {
 	if got := T("de", "err.price", "min", 1, "max", 9); got != "der Preis muss zwischen 1 und 9 Punkten liegen" {
 		t.Errorf("T de = %q", got)
 	}
-	if got := T("xx", "err.chooseFile"); got != "choose a sound file" {
+	if got := T("xx", "err.chooseFile"); got != "choose a sound file or add an OBS action" {
 		t.Errorf("unknown language should fall back to English, got %q", got)
 	}
 	if got := T("de", "no.such.key"); got != "no.such.key" {

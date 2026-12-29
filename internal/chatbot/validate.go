@@ -33,6 +33,11 @@ func NormalizeCommand(c config.ChatCommand, others []config.ChatCommand, reserve
 	c.Response = oneLine(c.Response)
 	c.ResponseFile = strings.TrimSpace(c.ResponseFile)
 	c.Sound = strings.TrimSpace(c.Sound)
+	obs, err := config.NormalizeOBSActions(c.OBS)
+	if err != nil {
+		return c, err
+	}
+	c.OBS = obs
 	c.Trigger = Trigger(c)
 	if c.Trigger == config.TriggerFirst {
 		// The greeting has no name and answers each viewer once per stream.
@@ -48,7 +53,7 @@ func NormalizeCommand(c config.ChatCommand, others []config.ChatCommand, reserve
 		return c, i18n.E("err.cmdName", "name", c.Name)
 	case len(c.Aliases) > config.MaxAliases:
 		return c, i18n.E("err.cmdAliases", "max", config.MaxAliases)
-	case c.Response == "" && c.ResponseFile == "" && c.Sound == "":
+	case c.Response == "" && c.ResponseFile == "" && c.Sound == "" && len(c.OBS) == 0:
 		return c, i18n.E("err.cmdEmpty")
 	case utf8.RuneCountInString(c.Response) > config.MaxChatTemplate:
 		return c, i18n.E("err.chatTooLong", "max", config.MaxChatTemplate)

@@ -683,3 +683,14 @@ details.more summary { cursor: pointer; color: var(--ink-2); }
 .backup-result .hint, #backupDone .hint, #backupDone .sb-list li { overflow-wrap: anywhere; }
 .sec h3.backup-load { margin-top: 30px; }
 #backupDone { max-width: 560px; }
+
+/* ---------- OBS actions (reward, command and event editors) ---------- */
+/* One row: what (video / show-hide), scene (show-hide only), source, action, remove. */
+.obs-row { display: flex; gap: 6px; margin: 0 0 8px; align-items: center; }
+.obs-row > select, .obs-row > input { min-width: 0; }
+.obs-row .obs-kind { flex: 0 0 11em; }
+.obs-row .obs-scene-name, .obs-row .obs-source { flex: 1 1 0; }
+.obs-row .obs-action { flex: 0 0 8.5em; }
+.obs-row .obs-del { flex: 0 0 auto; padding-inline: 10px; }
+.obs-box .obs-add { margin: 0 0 10px; }
+.obs-box .obs-state { margin: 0 0 8px; }

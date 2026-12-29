@@ -1,3 +1,21 @@
+2026-12-29 20:08 +08 — OBS actions for rewards, commands and alerts
+- New "In OBS" box in the reward, command and alert editors: play a media
+  source the streamer set up in OBS (from the start, play, pause, stop,
+  next, previous) or show, hide or toggle a source in a scene. Same as
+  Streamer.bot's "Set Media State" / "Set Source Visibility State"; up to
+  5 actions each. Names come from OBS when connected (lists), else typed.
+- A reward may have only OBS actions, no sound ("OBS only" on its pad).
+  It counts as played once the video is over; if OBS is offline or every
+  action failed, a managed reward is refunded.
+- The sound queue runs the OBS actions before the sound and waits until a
+  started video is over (at most 3 minutes), like for alerts.
+- obs-websocket requests: TriggerMediaInputAction, GetMediaInputStatus,
+  GetSceneItemId, Get/SetSceneItemEnabled, GetInputList, GetGroupList.
+- Tests: validation, config clone, OBS requests against the fake OBS
+  (media, show/hide/toggle, missing source, offline, source lists), queue
+  (OBS only waits and fulfills, refund when nothing worked, partial
+  failure, sound waits for the video).
+
 2026-12-29 18:49 +08 — Release v0.7.11
 - Spotify login finishes by itself: darkbot waits for the browser on
   127.0.0.1 during the login; pasting the address stays as the fallback.

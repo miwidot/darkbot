@@ -211,7 +211,7 @@ function renderPads() {
     el('span', { class: 'name' }, soundName(s)),
     el('span', { class: 'file', title: s.file },
       rewardColor(s) ? colorChip(el('span', { class: 'chip', 'aria-hidden': 'true' }), rewardColor(s)) : '',
-      s.managed ? points(s.reward_cost) : basename(s.file)));
+      s.managed ? points(s.reward_cost) : (s.file ? basename(s.file) : t('pad.obsOnly'))));
     pads.append(pad);
   }
   tickCooldowns();
@@ -975,6 +975,119 @@ $('unfollowDetection').addEventListener('change', async () => {
   refresh();
 });
 
+// ---------- OBS actions (reward, command and event editors) ----------
+// Rows of "do this to a source in OBS": play a video set up in OBS, or
+// show/hide a source. Mirrors config.OBSAction; the names come from OBS
+// when it is connected, otherwise they are typed.
+
+const OBS_MEDIA = 'media';
+const OBS_VISIBILITY = 'visibility';
+const OBS_ACTIONS = {
+  [OBS_MEDIA]: ['restart', 'play', 'pause', 'stop', 'next', 'previous'], // config.MediaActions
+  [OBS_VISIBILITY]: ['show', 'hide', 'toggle'],                          // config.VisibilityActions
+};
+const OBS_MAX_ACTIONS = 5; // config.MaxOBSActions
+
+function obsOption(value, label) {
+  const o = document.createElement('option');
+  o.value = value;
+  o.textContent = label;
+  return o;
+}
+
+function obsRow(box, a) {
+  const row = document.createElement('div');
+  row.className = 'obs-row';
+  const kind = document.createElement('select');
+  kind.className = 'obs-kind';
+  kind.setAttribute('aria-label', t('obsact.kind'));
+  kind.append(obsOption(OBS_MEDIA, t('obsact.kindMedia')), obsOption(OBS_VISIBILITY, t('obsact.kindVisibility')));
+  const scene = document.createElement('input');
+  scene.className = 'obs-scene-name';
+  scene.setAttribute('list', 'obsScenes');
+  scene.placeholder = t('obsact.scene');
+  scene.setAttribute('aria-label', t('obsact.scene'));
+  const source = document.createElement('input');
+  source.className = 'obs-source';
+  source.placeholder = t('obsact.source');
+  source.setAttribute('aria-label', t('obsact.source'));
+  const action = document.createElement('select');
+  action.className = 'obs-action';
+  action.setAttribute('aria-label', t('obsact.action'));
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'btn quiet obs-del';
+  del.textContent = '×';
+  del.setAttribute('aria-label', t('obsact.remove'));
+  for (const el of [scene, source]) { el.autocomplete = 'off'; el.spellcheck = false; el.maxLength = 256; }
+
+  const sync = () => {
+    const k = kind.value;
+    scene.classList.toggle('hidden', k !== OBS_VISIBILITY);
+    source.setAttribute('list', k === OBS_MEDIA ? 'obsMedia' : 'obsAll');
+    const keep = action.value;
+    action.replaceChildren(...OBS_ACTIONS[k].map((v) => obsOption(v, t('obsact.' + v))));
+    if (OBS_ACTIONS[k].includes(keep)) action.value = keep;
+  };
+  kind.addEventListener('change', sync);
+  del.addEventListener('click', () => { row.remove(); obsAddState(box); });
+
+  kind.value = a.kind === OBS_VISIBILITY ? OBS_VISIBILITY : OBS_MEDIA;
+  sync();
+  scene.value = a.scene || '';
+  source.value = a.source || '';
+  if (a.action && OBS_ACTIONS[kind.value].includes(a.action)) action.value = a.action;
+  row.append(kind, scene, source, action, del);
+  box.querySelector('.obs-rows').append(row);
+  return row;
+}
+
+function obsAddState(box) {
+  box.querySelector('.obs-add').disabled = box.querySelectorAll('.obs-row').length >= OBS_MAX_ACTIONS;
+}
+
+// setOBSActions fills an editor's OBS box and refreshes the name lists.
+function setOBSActions(id, list) {
+  const box = $(id);
+  box.querySelector('.obs-rows').replaceChildren();
+  (list || []).forEach((a) => obsRow(box, a));
+  obsAddState(box);
+  box.querySelector('.obs-state').textContent = state.obsConnected ? t('obsact.ready') : t('obsact.offline');
+  loadOBSNames();
+}
+
+// getOBSActions reads the rows; rows without a source are dropped by
+// the backend (config.NormalizeOBSActions).
+function getOBSActions(id) {
+  return [...$(id).querySelectorAll('.obs-row')].map((row) => {
+    const kind = row.querySelector('.obs-kind').value;
+    return {
+      kind,
+      scene: kind === OBS_VISIBILITY ? row.querySelector('.obs-scene-name').value.trim() : '',
+      source: row.querySelector('.obs-source').value.trim(),
+      action: row.querySelector('.obs-action').value,
+    };
+  });
+}
+
+async function loadOBSNames() {
+  if (!state.obsConnected) return;
+  let src;
+  try { src = await App().GetOBSSources(); } catch (e) { return; } // logged by the backend
+  const fill = (id, names) => $(id).replaceChildren(...(names || []).map((n) => { const o = document.createElement('option'); o.value = n; return o; }));
+  fill('obsScenes', src.scenes);
+  fill('obsMedia', src.media);
+  fill('obsAll', src.all);
+}
+
+for (const id of ['edObs', 'evObs', 'cmdObs']) {
+  const box = $(id);
+  box.querySelector('.obs-add').addEventListener('click', () => {
+    obsRow(box, { kind: OBS_MEDIA, action: 'restart' }).querySelector('.obs-source').focus();
+    obsAddState(box);
+  });
+}
+
 async function testEvent(kind) {
   try { await call('TestEvent', kind); toast(t('events.tested')); } catch (e) { /* toast shown */ }
 }
@@ -1011,6 +1124,7 @@ function openEventEditor(k) {
   $('evLeadField').classList.toggle('hidden', k.extra !== 'lead');
   $('evLead').value = act.lead_seconds || AD_LEAD_DEFAULT;
   evExtra = k.extra || '';
+  setOBSActions('evObs', act.obs);
   $('evError').classList.add('hidden');
   $('evEditor').showModal();
 }
@@ -1031,6 +1145,7 @@ function evAction() {
     visual: $('evVisual').value,
     overlay_text: $('evOverlayText').value.trim(),
     seconds: Math.min(60, Math.max(0, parseInt($('evSeconds').value, 10) || 0)),
+    obs: getOBSActions('evObs'),
   };
 }
 
@@ -1308,6 +1423,7 @@ function openCommandEditor(cmd) {
   $('cmdSound').value = cmdEditing.sound || '';
   $('cmdVolume').value = cmdEditing.volume || 1;
   $('cmdVolumeVal').textContent = pct(+$('cmdVolume').value);
+  setOBSActions('cmdObs', cmdEditing.obs);
   $('cmdDelete').classList.toggle('hidden', !cmd);
   $('cmdDelete').textContent = t('cmdedit.delete');
   cmdDeleteArmed = 0;
@@ -1332,6 +1448,7 @@ function editedCommand() {
     sound: $('cmdSound').value,
     volume: +$('cmdVolume').value,
     enabled: $('cmdEnabled').checked,
+    obs: getOBSActions('cmdObs'),
   };
 }
 function editorFailed(id, e) {
@@ -2238,6 +2355,7 @@ async function openEditor(s) {
   $('edMaxStream').value = editing.max_per_stream || 0;
   $('edMaxUser').value = editing.max_per_user_per_stream || 0;
   $('edEnabled').checked = editing.enabled;
+  setOBSActions('edObs', editing.obs);
   $('edDelete').classList.toggle('hidden', isNew);
   $('edDelete').textContent = t('editor.delete');
   deleteArmed = 0;
@@ -2283,6 +2401,7 @@ $('edSave').addEventListener('click', async () => {
     max_per_stream: managed ? Math.max(0, parseInt($('edMaxStream').value, 10) || 0) : 0,
     max_per_user_per_stream: managed ? Math.max(0, parseInt($('edMaxUser').value, 10) || 0) : 0,
     enabled: $('edEnabled').checked,
+    obs: getOBSActions('edObs'),
   };
   $('edSave').disabled = true;
   try {

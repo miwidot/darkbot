@@ -208,8 +208,8 @@ func (b *Bot) greeting(cmds []config.ChatCommand, m twitch.ChatMessage) (config.
 	return g, true
 }
 
-// run answers a command (or greeting) for m: its text, its sound, within
-// its cooldowns.
+// run answers a command (or greeting) for m: its text, its sound and OBS
+// actions, within its cooldowns.
 func (b *Bot) run(ctx context.Context, cmd config.ChatCommand, m twitch.ChatMessage, arg string) {
 	tmpl := cmd.Response
 	if cmd.ResponseFile != "" {
@@ -223,7 +223,8 @@ func (b *Bot) run(ctx context.Context, cmd config.ChatCommand, m twitch.ChatMess
 		tmpl = WithName(tmpl)
 	}
 	text := Render(tmpl, m, arg)
-	if text == "" && cmd.Sound == "" {
+	queued := cmd.Sound != "" || len(cmd.OBS) > 0 // goes to the sound queue
+	if text == "" && !queued {
 		return
 	}
 	if !b.take(cmd, m, text != "") {
@@ -236,7 +237,7 @@ func (b *Bot) run(ctx context.Context, cmd config.ChatCommand, m twitch.ChatMess
 	if text != "" {
 		b.send(ctx, text)
 	}
-	if cmd.Sound != "" && b.d.Play != nil {
+	if queued && b.d.Play != nil {
 		b.d.Play(cmd, m.ChatterName)
 	}
 }

@@ -229,6 +229,27 @@ func (a *App) overlay() bot.Overlay {
 	return obsOverlay{a}
 }
 
+// obsRunner is where OBS actions run, nil while OBS is not connected.
+func (a *App) obsRunner() bot.OBSRunner {
+	if !a.obs.Connected() {
+		return nil
+	}
+	return a.obs
+}
+
+// GetOBSSources lists scenes and sources for the OBS action editor
+// (empty while OBS is not connected: the editor then takes typed names).
+func (a *App) GetOBSSources() obs.Sources {
+	if !a.obs.Connected() {
+		return obs.Sources{}
+	}
+	src, err := a.obs.ListSources()
+	if err != nil {
+		a.log.Warnf("Could not list the OBS sources: %v", err)
+	}
+	return src
+}
+
 type obsOverlay struct{ a *App }
 
 func (o obsOverlay) ShowAlert(ctx context.Context, al bot.Alert) (func(), time.Duration, error) {

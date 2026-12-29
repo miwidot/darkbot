@@ -44,6 +44,29 @@ type State struct {
 	Emitted []map[string]any
 	// NoBrowser: this OBS has no browser source (SetNoBrowser).
 	NoBrowser bool
+	// Media holds each TriggerMediaInputAction as "input action".
+	Media []string
+}
+
+// MediaCalls returns a copy of the media actions sent.
+func (s *State) MediaCalls() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.Media)
+}
+
+// AddSource puts an input into a scene (shown or hidden), like the
+// streamer adding a source in OBS. The scene is created if missing.
+func (s *State) AddSource(scene, name, kind string, enabled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.Scenes, scene) {
+		s.Scenes = append(s.Scenes, scene)
+	}
+	if _, ok := s.Inputs[name]; !ok {
+		s.Inputs[name] = &Input{Kind: kind, Settings: map[string]any{}}
+	}
+	s.Items[scene] = append(s.Items[scene], Item{ID: s.id(), Source: name, Enabled: enabled})
 }
 
 // SetNoBrowser makes this OBS one without a browser source.
@@ -133,6 +156,7 @@ type req struct {
 	SceneItemTransform map[string]any `json:"sceneItemTransform"`
 	NewSceneName       string         `json:"newSceneName"`
 	NewInputName       string         `json:"newInputName"`
+	MediaAction        string         `json:"mediaAction"`
 }
 
 func (s *State) handle(typ string, raw json.RawMessage) (map[string]any, int) {
@@ -299,9 +323,32 @@ func (s *State) handle(typ string, raw json.RawMessage) (map[string]any, int) {
 	case "GetVideoSettings":
 		return map[string]any{"baseWidth": canvasWidth, "baseHeight": canvasHeight, "outputWidth": canvasWidth, "outputHeight": canvasHeight}, statusOK
 	case "TriggerMediaInputAction":
+		if _, ok := s.Inputs[r.InputName]; !ok {
+			return nil, statusNotFound
+		}
+		s.Media = append(s.Media, r.InputName+" "+r.MediaAction)
 		return map[string]any{}, statusOK
 	case "GetMediaInputStatus":
+		if _, ok := s.Inputs[r.InputName]; !ok {
+			return nil, statusNotFound
+		}
 		return map[string]any{"mediaState": "OBS_MEDIA_STATE_PLAYING", "mediaDuration": 3000, "mediaCursor": 0}, statusOK
+	case "GetSceneItemId":
+		for _, it := range s.Items[r.SceneName] {
+			if it.Source == r.SourceName {
+				return map[string]any{"sceneItemId": it.ID}, statusOK
+			}
+		}
+		return nil, statusNotFound
+	case "GetSceneItemEnabled":
+		for _, it := range s.Items[r.SceneName] {
+			if it.ID == r.SceneItemID {
+				return map[string]any{"sceneItemEnabled": it.Enabled}, statusOK
+			}
+		}
+		return nil, statusNotFound
+	case "GetGroupList":
+		return map[string]any{"groups": []string{}}, statusOK
 	}
 	return nil, statusUnknown
 }
