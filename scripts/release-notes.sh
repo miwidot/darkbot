@@ -23,7 +23,7 @@ while IFS= read -r -d $'\x1e' entry; do
   echo
   echo "### $subject"
   body="${entry#"$subject"}"
-  body=$(printf '%s\n' "$body" | { grep -v -i -E '^(co-authored-by|signed-off-by):' || true; } | sed -e '/./,$!d')
+  body=$(printf '%s\n' "$body" | { grep -v -i -E '^(co-authored-by|signed-off-by|claude-session):' || true; } | sed -e '/./,$!d')
   if [ -n "$body" ]; then
     echo
     printf '%s\n' "$body"
