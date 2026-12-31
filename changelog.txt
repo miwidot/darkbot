@@ -1,5 +1,5 @@
 2027-01-01 00:31 +08 — Release notes: drop session trailer lines
-- scripts/release-notes.sh leaves out "Claude-Session:" trailer lines like
+- scripts/release-notes.sh leaves out session trailer lines like
   it does for Co-authored-by; the notes of v0.7.11 and v0.7.12 were
   regenerated without them.
 - Files: scripts/release-notes.sh.
