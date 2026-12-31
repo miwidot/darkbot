@@ -1,3 +1,9 @@
+2027-01-01 00:35 +08 — Go 1.27.5 and x/net v0.64.0 (security fixes)
+- govulncheck in CI failed on GO-2026-7038, -7049, -7051, -7052 (net/http,
+  HTTP/2, encoding/json in Go 1.27.4; golang.org/x/net v0.63.0). Bumped to
+  the fixed versions; x/crypto came along to v0.60.0.
+- Files: go.mod, go.sum.
+
 2027-01-01 00:31 +08 — Release notes: drop session trailer lines
 - scripts/release-notes.sh leaves out session trailer lines like
   it does for Co-authored-by; the notes of v0.7.11 and v0.7.12 were
