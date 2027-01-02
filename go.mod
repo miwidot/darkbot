@@ -3,14 +3,14 @@ module github.com/miwidot/darkbot
 go 1.27.5
 
 require (
-	fyne.io/systray v1.12.2
+	fyne.io/systray v1.12.3
 	github.com/andreykaipov/goobs v1.11.1
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.17
 	github.com/gopxl/beep/v2 v2.1.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/wailsapp/wails/v2 v2.17.1
-	github.com/zalando/go-keyring v0.2.8
-	golang.org/x/sys v0.50.0
+	github.com/wailsapp/wails/v2 v2.17.8
+	github.com/zalando/go-keyring v0.2.9
+	golang.org/x/sys v0.51.0
 )
 
 require (

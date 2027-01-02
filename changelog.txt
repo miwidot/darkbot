@@ -1,3 +1,9 @@
+2027-01-02 15:22 +08 — Dependency updates
+- wails v2.17.8, coder/websocket v1.8.17, go-keyring v0.2.9,
+  fyne systray v1.12.3, golang.org/x/sys v0.51.0. Maintenance and bug
+  fixes; no advisory reaches darkbot (govulncheck clean before and after).
+- Files: go.mod, go.sum.
+
 2027-01-01 00:43 +08 — Release v0.7.13
 - Security update: built with Go 1.27.5 and golang.org/x/net v0.64.0.
 - Files: build/darwin/Info.plist, changelog.txt.
